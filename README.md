@@ -36,7 +36,7 @@ todo/dispatched/running/done/verify_failed/reopened — its `I` becomes `A`;
 if any of them is `blocked`, it becomes `I*` instead. The lightweight
 `POST /marks` face (non-terminal tasks only, empty JSON body) is polled
 every 2 s (home discovery via `$AGORA_HOME`, `~/.agora-home`, or
-`~/.opencode-agora-plaza`; service port from `<home>/.agora/service.json`,
+`~/.agents-agora-plaza`; service port from `<home>/.agora/service.json`,
 root token from `<home>/.agora/root.token`). Any error — agorad down,
 timeout, non-2xx, malformed reply, missing config — simply falls back to
 the plain `I`; running/done/waiting states are never affected.

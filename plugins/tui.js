@@ -62,7 +62,7 @@ const classifyAgora = (tasks) => {
 };
 
 // Local agorad connection: home via $AGORA_HOME, else the first non-empty
-// line of ~/.agora-home, else ~/.opencode-agora-plaza; then <home>/.agora
+// line of ~/.agora-home, else ~/.agents-agora-plaza; then <home>/.agora
 // service.json (port) and root.token (plain text or {"token":"..."}).
 // Returns null on anything missing or malformed.
 const readAgoraConfig = () => {
@@ -79,7 +79,7 @@ const readAgoraConfig = () => {
         /* fall through to the default home */
       }
     }
-    if (!home) home = join(homedir(), ".opencode-agora-plaza");
+    if (!home) home = join(homedir(), ".agents-agora-plaza");
     const svc = JSON.parse(fs.readFileSync(join(home, ".agora", "service.json"), "utf8"));
     const rawToken = fs.readFileSync(join(home, ".agora", "root.token"), "utf8").trim();
     let token;
