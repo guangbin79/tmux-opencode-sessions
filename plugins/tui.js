@@ -1,3 +1,5 @@
+// agora poll face: agorad v4 (api/v4 task.list view=marks + session.list)
+
 // tmux-opencode-sessions — OpenCode TUI plugin.
 //
 // Publishes the state of every OpenCode session this TUI shows (one letter
@@ -11,8 +13,8 @@
 // States: running (R, blue), idle (I, default), done (D, red),
 // needs-input (Q, yellow). Idle sessions that dispatched tasks to the
 // local agorad publish "agora" (A, blue) or "agora-blocked" (I*, yellow)
-// instead of plain idle; the source is the lightweight POST /marks poll
-// (non-terminal tasks only), not the heavy /board face.
+// instead of plain idle; the source is the lightweight agorad v4 marks-view
+// poll (api/v4 task.list + session.list), not a heavier board face.
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { homedir } from "node:os";
@@ -30,8 +32,12 @@ try {
 const PLUGIN_ID = "tmux-opencode-sessions";
 const TICK_MS = 1000; // tab open/close reconciliation cadence
 const GUARD_MS = 2000; // late permission/form replies after done stay done
-const AGORA_TICK_MS = 2000; // local agorad /marks poll cadence
-const AGORA_TIMEOUT_MS = 1000; // /marks request timeout
+const AGORA_TICK_MS = 2000; // local agorad marks-view poll cadence
+const AGORA_TIMEOUT_MS = 1000; // api/v4 request timeout
+const AGORA_MARKS_LIMIT = 50; // task.list page size; extra pages are followed below
+const AGORA_MAX_PAGES = 10; // page cap per list read (overflow beyond it just stays unmarked)
+const AGORA_PAGES_BUDGET_MS = 3000; // wall-clock budget for one paged list read
+const AGORA_BINDINGS_TTL_MS = 60000; // session.list cache age; refreshed sooner on unseen principals
 
 // Task states that keep an idle dispatcher marked "agora"; "blocked" is
 // handled separately and wins when both exist.
@@ -44,27 +50,31 @@ const AGORA_ACTIVE = new Set([
   "reopened",
 ]);
 
-// Map the /marks response's tasks object ({tid: {state, dispatcher_sid}},
-// non-terminal tasks only) to sessionID -> "agora" | "agora-blocked".
-// Malformed shapes (non-object map, null/string rows, missing fields,
-// unknown states) are ignored, never thrown.
-const classifyAgora = (tasks) => {
+// Map the marks-view rows ({id, state, owner_principal_id}, non-terminal
+// tasks, server-filtered) plus a principal→sessionID binding map to
+// sessionID -> "agora" | "agora-blocked". Malformed rows and owners without
+// a binding (root-owned tasks) are ignored, never thrown.
+const classifyAgora = (rows, owners) => {
   const marks = new Map();
-  if (tasks === null || typeof tasks !== "object" || Array.isArray(tasks)) return marks;
-  for (const row of Object.values(tasks)) {
+  if (!Array.isArray(rows)) return marks;
+  for (const row of rows) {
     if (row === null || typeof row !== "object") continue;
-    const { dispatcher_sid: sid, state } = row;
-    if (typeof sid !== "string" || typeof state !== "string") continue;
+    const { owner_principal_id: principal, state } = row;
+    if (typeof principal !== "string" || typeof state !== "string") continue;
+    const sid = owners.get(principal);
+    if (!sid) continue;
     if (state === "blocked") marks.set(sid, "agora-blocked");
     else if (AGORA_ACTIVE.has(state) && marks.get(sid) !== "agora-blocked") marks.set(sid, "agora");
   }
   return marks;
 };
 
-// Local agorad connection: home via $AGORA_HOME, else the first non-empty
-// line of ~/.agora-home, else ~/.agents-agora-plaza; then <home>/.agora
-// service.json (port) and root.token (plain text or {"token":"..."}).
-// Returns null on anything missing or malformed.
+// Local agorad v4 connection: home via $AGORA_HOME, else the first non-empty
+// line of ~/.agora-home, else ~/.agents-agora-plaza (the v4 single-source
+// chain); <home>/.agora/service.json must declare backend "v4" and gives the
+// url (or port); the bearer token lives in the home-relative file named by
+// <home>/.agora/root.json's token_file. Returns null on anything missing,
+// malformed, or a v3-shaped home.
 const readAgoraConfig = () => {
   try {
     let home = process.env.AGORA_HOME;
@@ -81,19 +91,93 @@ const readAgoraConfig = () => {
     }
     if (!home) home = join(homedir(), ".agents-agora-plaza");
     const svc = JSON.parse(fs.readFileSync(join(home, ".agora", "service.json"), "utf8"));
-    const rawToken = fs.readFileSync(join(home, ".agora", "root.token"), "utf8").trim();
-    let token;
-    try {
-      const parsed = JSON.parse(rawToken);
-      token = parsed && typeof parsed === "object" && typeof parsed.token === "string" ? parsed.token : rawToken;
-    } catch {
-      token = rawToken; // plain-text token file
-    }
-    if (typeof svc?.port !== "number" || !token) return null;
-    return { port: svc.port, token };
+    if (svc?.backend !== "v4") return null;
+    // The root bearer goes to this destination, so the url is only trusted
+    // for a loopback host — anything else falls back to the port branch.
+    const resolveBase = (svc) => {
+      if (typeof svc.url === "string" && svc.url) {
+        try {
+          const { protocol, hostname } = new URL(svc.url);
+          if (
+            (protocol === "http:" || protocol === "https:") &&
+            ["127.0.0.1", "localhost", "[::1]"].includes(hostname)
+          ) {
+            return svc.url.replace(/\/+$/, "");
+          }
+        } catch {
+          /* malformed url: fall through to the port branch */
+        }
+      }
+      if (typeof svc.port === "number") return `http://127.0.0.1:${svc.port}`;
+      return null;
+    };
+    const base = resolveBase(svc);
+    if (!base) return null;
+    const rel = JSON.parse(fs.readFileSync(join(home, ".agora", "root.json"), "utf8"))?.token_file;
+    // token_file is home-relative; absolute paths and . / .. segments could
+    // turn an arbitrary local file into an outbound credential — reject them.
+    if (
+      typeof rel !== "string" ||
+      !rel ||
+      rel.startsWith("/") ||
+      rel.includes("\\") ||
+      rel.split("/").some((seg) => seg === "" || seg === "." || seg === "..")
+    )
+      return null;
+    const token = fs.readFileSync(join(home, rel), "utf8").trim();
+    if (!token || /[\r\n]/.test(token)) return null;
+    return { base, token };
   } catch {
     return null;
   }
+};
+
+let agoraReqSeq = 0;
+
+// One v4 action: POST <base>/api/v4/<resource>/<action> with the canonical
+// envelope ({request_id, params}; reads carry no operation_id) and the root
+// bearer (no X-Agora-Session-Id). Resolves the result object on 200, null
+// on any failure. The token never lands in logs or the tmux environment.
+const v4call = async (cfg, resource, action, params) => {
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), AGORA_TIMEOUT_MS);
+  timer.unref();
+  try {
+    const res = await fetch(`${cfg.base}/api/v4/${resource}/${action}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${cfg.token}` },
+      body: JSON.stringify({ request_id: `tui-${process.pid}-${++agoraReqSeq}`, params }),
+      signal: abort.signal,
+    });
+    if (!res.ok) return null;
+    const body = await res.json();
+    return body !== null && typeof body === "object" && body.result !== null && typeof body.result === "object"
+      ? body.result
+      : null;
+  } catch {
+    return null; // fetch error, timeout abort, malformed JSON
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+// Pages of a v4 list action, one request in flight at a time, under a
+// wall-clock budget and a page cap; stops at a missing/null/empty
+// next_page_token. Returns what was collected in budget (possibly partial),
+// null only when a read itself failed.
+const v4pages = async (cfg, resource, action, params) => {
+  const deadline = Date.now() + AGORA_PAGES_BUDGET_MS;
+  const items = [];
+  for (let page = 0; page < AGORA_MAX_PAGES; page++) {
+    if (Date.now() > deadline) return items;
+    const result = await v4call(cfg, resource, action, params);
+    if (result === null || !Array.isArray(result.items)) return null;
+    for (const item of result.items) items.push(item);
+    const token = result.next_page_token;
+    if (!token) return items;
+    params = { ...params, page_token: token };
+  }
+  return items;
 };
 
 const runTmux = (args) =>
@@ -255,11 +339,17 @@ export const setup = (context) => {
     return write();
   };
 
-  // Single-flight /marks poll: one request in flight at most; a new tick
-  // while one runs is dropped, not queued. Any failure (missing config,
-  // fetch error, timeout, non-2xx, malformed payload) clears the markers
-  // so idle sessions fall back to plain "idle" — never touching R/D/Q.
+  // Single-flight marks-view poll: one request in flight at most; a new
+  // tick while one runs is dropped, not queued. Any failure (missing
+  // config, fetch error, timeout, non-2xx, malformed payload) clears the
+  // markers so idle sessions fall back to plain "idle" — never touching
+  // R/D/Q. Ownership: marks rows carry owner_principal_id, resolved to
+  // session ids via the session.list bindings, cached for
+  // AGORA_BINDINGS_TTL_MS and refreshed sooner whenever a poll meets an
+  // unseen principal; a failed bindings read degrades the whole tick.
   let agoraInflight = false;
+  let bindings = new Map(); // principal_id -> sessionID
+  let bindingsAt = 0;
   const pollAgora = async () => {
     if (stopped || agoraInflight) return;
     agoraInflight = true;
@@ -267,19 +357,38 @@ export const setup = (context) => {
     try {
       const cfg = readAgoraConfig();
       if (cfg) {
-        const abort = new AbortController();
-        const timer = setTimeout(() => abort.abort(), AGORA_TIMEOUT_MS);
-        timer.unref();
-        try {
-          const res = await fetch(`http://127.0.0.1:${cfg.port}/marks`, {
-            method: "POST",
-            headers: { "content-type": "application/json", "x-agora-token": cfg.token },
-            body: JSON.stringify({}),
-            signal: abort.signal,
-          });
-          if (res.ok) marks = classifyAgora((await res.json())?.tasks);
-        } finally {
-          clearTimeout(timer);
+        const rows = await v4pages(cfg, "task", "list", { view: "marks", limit: AGORA_MARKS_LIMIT });
+        if (rows) {
+          const unseen = rows.some(
+            (r) =>
+              r !== null &&
+              typeof r === "object" &&
+              typeof r.owner_principal_id === "string" &&
+              !bindings.has(r.owner_principal_id),
+          );
+          let ok = true;
+          if (unseen || Date.now() - bindingsAt > AGORA_BINDINGS_TTL_MS) {
+            const fresh = await v4pages(cfg, "session", "list", {});
+            if (fresh) {
+              const map = new Map();
+              for (const row of fresh) {
+                if (row === null || typeof row !== "object") continue;
+                const { principal_id, session_id, active } = row;
+                if (typeof principal_id === "string" && typeof session_id === "string" && active !== false)
+                  map.set(principal_id, session_id);
+              }
+              // Owners without a binding (root-owned/inactive) are remembered
+              // as null so they count as seen and do not re-trigger a
+              // refresh on every tick.
+              for (const row of rows) {
+                const p = row?.owner_principal_id;
+                if (typeof p === "string" && !map.has(p)) map.set(p, null);
+              }
+              bindings = map;
+              bindingsAt = Date.now();
+            } else ok = false;
+          }
+          if (ok) marks = classifyAgora(rows, bindings);
         }
       }
     } catch {
