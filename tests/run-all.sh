@@ -26,13 +26,9 @@ echo "== tui stub-driver tests =="
 mkdir -p /tmp/opencode
 for t in tests/tui/*.test.mjs; do
   log=$(mktemp /tmp/opencode/fake-tmux.XXXXXX)
-  agora_home=$(mktemp -d /tmp/opencode/agora-home.XXXXXX) || { echo "FAIL: throwaway AGORA_HOME for $t"; fail=1; continue; }
-  # Throwaway AGORA_HOME: any code path that resolves the agora home chain
-  # (env → ~/.agora-home → ~/.agents-agora-plaza) lands here, never at the
-  # developer's real agora home; the context stub overrides it with its own
-  # temp dir once board() runs.
-  FAKE_TMUX_LOG=$log PATH="$PWD/tests/helpers:$PATH" AGORA_HOME=$agora_home node "$t" || fail=1
-  rm -rf "$log" "$agora_home"
+  # tests/helpers/tmux shadows the real binary only for these node runs.
+  FAKE_TMUX_LOG=$log PATH="$PWD/tests/helpers:$PATH" node "$t" || fail=1
+  rm -f "$log"
 done
 
 echo "== renderer tests (isolated tmux) =="

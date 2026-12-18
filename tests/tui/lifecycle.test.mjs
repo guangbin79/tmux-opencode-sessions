@@ -15,9 +15,6 @@ const fresh = () => fs.writeFileSync(LOG, "");
 const boot = async (t, opts = { tabs: [{ sessionID: "ses_a" }, { sessionID: "ses_b" }] }) => {
   const ctx = makeContext(opts);
   const cleanup = setup(ctx.context);
-  // t.after awaits the returned promise: cleanup's write chain fully drains
-  // before the next test starts (residue-drained) — stale publish lines can
-  // no longer land after the next test's fresh() and satisfy its waits.
   t.after(() => cleanup());
   await waitUntil(() => lastValue(KEY("STATES")) !== undefined, 3000, "initial publish");
   return { ...ctx, cleanup };

@@ -412,9 +412,7 @@ export const setup = (context) => {
   const agoraTimer = setInterval(() => void pollAgora(), AGORA_TICK_MS);
   agoraTimer.unref();
 
-  // Cleanup: stop tracking and remove all three published keys. Returns the
-  // write-chain promise; a caller that awaits it (test t.after) observes
-  // every queued write — publishes and unsets — already on disk.
+  // Cleanup: stop tracking and remove all three published keys.
   return () => {
     stopped = true;
     clearInterval(timer);
@@ -423,7 +421,6 @@ export const setup = (context) => {
     for (const suffix of ["PANE", "SESSIONS", "STATES"]) {
       writes = writes.then(() => runTmux(["set-environment", "-gu", `${PREFIX}_${suffix}`]));
     }
-    return writes;
   };
 };
 

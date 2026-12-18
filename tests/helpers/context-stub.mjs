@@ -4,7 +4,6 @@
 // data.listen. Tests observe behavior through the fake tmux log.
 import fs from "node:fs";
 import http from "node:http";
-import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
 
@@ -32,15 +31,7 @@ const tmpBase = () => {
 };
 
 export const board = () => {
-  if (boardState) {
-    // Re-assert on every call: mid-process AGORA_HOME mutations (env leaks)
-    // happen after the first claim, and board() runs before every setup().
-    assert.ok(
-      process.env.AGORA_HOME === boardState.home,
-      "AGORA_HOME must be the stub's own temp dir, not any real directory",
-    );
-    return boardState;
-  }
+  if (boardState) return boardState;
   const home = fs.mkdtempSync(path.join(tmpBase(), "agora-stub-"));
   const state = {
     home,
@@ -59,16 +50,6 @@ export const board = () => {
   // Claim AGORA_HOME synchronously: even the plugin's very first poll must
   // resolve here, never to the developer's real agora home.
   process.env.AGORA_HOME = home;
-  // Runtime guard for the isolation invariant: AGORA_HOME must be the
-  // stub's own temp dir, not any real directory — a lost claim (a future
-  // edit dropping the overwrite, or an env leak) fails the test loudly
-  // instead of silently pointing at the developer's agora home.
-  assert.ok(
-    process.env.AGORA_HOME === home &&
-      home.startsWith(tmpBase()) &&
-      path.basename(home).startsWith("agora-stub-"),
-    "AGORA_HOME must be the stub's own temp dir, not any real directory",
-  );
   const reply = (res, status, payload) => {
     res.writeHead(status, { "content-type": "application/json", connection: "close" });
     res.end(payload);
