@@ -29,11 +29,11 @@ real binary must not inherit the shadowed PATH.
 ## Agora idle markers are an idle-only overlay, never a base state
 
 - `plugins/tui.js` keeps two maps: `states` (event-driven base machine
-  R/I/D/Q) and `agoraMarks` (marks-view-derived). The transform happens only
-  in `publishedState()` at write time: base "idle" renders the session's
-  agora mark, every other base state passes through. Events therefore never
-  see agora values, and a stale marks reply cannot overwrite R/D/Q.
-- Marks polling is single-flight (`agoraInflight`) with a `stopped` recheck
+  R/I/D/Q) and `agoraMarks` (board-derived). The transform happens only in
+  `publishedState()` at write time: base "idle" renders the session's agora
+  mark, every other base state passes through. Events therefore never see
+  agora values, and a stale board reply cannot overwrite R/D/Q.
+- Board polling is single-flight (`agoraInflight`) with a `stopped` recheck
   after the await, so a response racing cleanup cannot republish removed
   tmux keys — `write()` guards, but the poll drops the marks first.
 - Classification precedence lives in one place (`classifyAgora`): "blocked"
@@ -60,8 +60,6 @@ real binary must not inherit the shadowed PATH.
 代码指纹: publishedState, plugins/tui.js
 代码指纹: classifyAgora, plugins/tui.js
 代码指纹: pollAgora, plugins/tui.js
-代码指纹: readAgoraConfig, plugins/tui.js
-代码指纹: v4pages, plugins/tui.js
 代码指纹: board, tests/helpers/context-stub.mjs
 代码指纹: seeStates, tests/tui/agora.test.mjs
 

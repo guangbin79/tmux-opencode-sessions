@@ -33,16 +33,11 @@ states are unaffected.
 **Agora idle markers:** when the local agorad shows tasks dispatched
 by an idle session — any of
 todo/dispatched/running/done/verify_failed/reopened — its `I` becomes `A`;
-if any of them is `blocked`, it becomes `I*` instead. The agorad v4 marks
-view — `POST /api/v4/task/list` with `{view: "marks", limit: 50}`,
-non-terminal tasks only — is polled every 2 s, and each row's owner
-principal is resolved to a session via `POST /api/v4/session/list`
-bindings (cached for 60 s, refreshed sooner when a poll meets an unseen
-principal; tasks without a binding stay unmarked). Home discovery follows
-the v4 chain (`$AGORA_HOME`, `~/.agora-home`, or `~/.agents-agora-plaza`);
-`<home>/.agora/service.json` must declare `backend: "v4"` and provides the
-url (or port); the bearer token comes from the home-relative file named by
-`<home>/.agora/root.json`'s `token_file`. Any error — agorad down,
+if any of them is `blocked`, it becomes `I*` instead. The lightweight
+`POST /marks` face (non-terminal tasks only, empty JSON body) is polled
+every 2 s (home discovery via `$AGORA_HOME`, `~/.agora-home`, or
+`~/.agents-agora-plaza`; service port from `<home>/.agora/service.json`,
+root token from `<home>/.agora/root.token`). Any error — agorad down,
 timeout, non-2xx, malformed reply, missing config — simply falls back to
 the plain `I`; running/done/waiting states are never affected.
 
@@ -59,10 +54,9 @@ per pane, in pane-index order: `1:opencode [R I] [D Q]`.
   `TMUX_OPENCODE_TUI_<pid>_PANE`, `..._SESSIONS`, `..._STATES`. Writes are
   change-gated, serialized, refreshed immediately on events, reconciled at
   least once per second for tab open/close, and all three keys are removed
-  on cleanup. The plugin also polls the local agorad v4 marks view
-  (`api/v4/task.list` + `api/v4/session.list`) every 2 s to overlay the
-  agora idle markers (see above). Without `TMUX_PANE` the plugin does
-  nothing.
+  on cleanup. The plugin also polls the local agorad `POST /marks` face
+  every 2 s to overlay the agora idle markers (see above). Without
+  `TMUX_PANE` the plugin does nothing.
 - `scripts/window-sessions.sh <window_id>` renders the letters for one
   window from those keys — one bracket group per pane that hosts live
   OpenCode sessions — skipping dead TUI pids and foreign windows.
