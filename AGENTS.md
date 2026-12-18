@@ -3,7 +3,8 @@
 ## Commands
 
 - Full suite (also the acceptance gate): `bash tests/run-all.sh`
-- TUI state machine only: `FAKE_TMUX_LOG=$(mktemp /tmp/opencode/t.XXXX) PATH="$PWD/tests/helpers:$PATH" node tests/tui/states.test.mjs` (same for `lifecycle.test.mjs`)
+- TUI state machine only: `FAKE_TMUX_LOG=$(mktemp /tmp/opencode/t.XXXX) PATH="$PWD/tests/helpers:$PATH" AGORA_HOME=$(mktemp -d) node tests/tui/states.test.mjs` (same for `lifecycle.test.mjs`)
+- In those commands PATH shadows tmux with tests/helpers/tmux; AGORA_HOME fences the agora home chain off the real plaza (~/.agents-agora-plaza)
 - Renderer bytes: `bash tests/renderer/render.sh` — spins an isolated tmux server
 - End-to-end window status rendering: `bash tests/renderer/format.sh`
 - Installer: `bash tests/installer/test.sh`
